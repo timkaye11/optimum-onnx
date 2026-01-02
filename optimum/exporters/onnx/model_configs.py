@@ -1522,6 +1522,68 @@ class T5EncoderOnnxConfig(TextEncoderOnnxConfig):
         }
 
 
+@register_tasks_manager_onnx(
+    "t5gemma2",
+    *[
+        "feature-extraction",
+        "feature-extraction-with-past",
+        "text2text-generation",
+        "text2text-generation-with-past",
+        "image-to-text",
+        "image-to-text-with-past",
+    ],
+)
+class T5Gemma2OnnxConfig(TextSeq2SeqOnnxConfig):
+    """ONNX config for T5Gemma-2 multimodal encoder-decoder models.
+
+    T5Gemma-2 combines a multimodal encoder (text + SigLIP vision) with a Gemma-2 decoder.
+    It supports text2text-generation, image-to-text, and embedding extraction.
+    """
+
+    MIN_TRANSFORMERS_VERSION = version.parse("4.58.0")
+
+    DUMMY_INPUT_GENERATOR_CLASSES = (
+        DummyTextInputGenerator,
+        DummyVisionInputGenerator,
+        DummySeq2SeqDecoderTextInputGenerator,
+        DummySeq2SeqPastKeyValuesGenerator,
+    )
+    DUMMY_PKV_GENERATOR_CLASS = DummySeq2SeqPastKeyValuesGenerator
+    NORMALIZED_CONFIG_CLASS = NormalizedSeq2SeqConfig.with_args(
+        hidden_size="decoder.hidden_size",
+        num_attention_heads="decoder.num_attention_heads",
+        encoder_num_layers="encoder.text_config.num_hidden_layers",
+        decoder_num_layers="decoder.num_hidden_layers",
+        num_key_value_heads="decoder.num_key_value_heads",
+        allow_new=True,
+    )
+
+    @property
+    def inputs(self) -> dict[str, dict[int, str]]:
+        common_inputs = {}
+
+        if self._behavior in {ConfigBehavior.ENCODER, ConfigBehavior.MONOLITH}:
+            common_inputs["input_ids"] = {0: "batch_size", 1: "sequence_length"}
+            common_inputs["attention_mask"] = {0: "batch_size", 1: "sequence_length"}
+            # Optional pixel_values for multimodal input
+            common_inputs["pixel_values"] = {0: "batch_size", 1: "num_channels", 2: "height", 3: "width"}
+        else:
+            common_inputs["encoder_outputs"] = {0: "batch_size", 1: "encoder_sequence_length"}
+
+        if self._behavior in {ConfigBehavior.DECODER, ConfigBehavior.MONOLITH}:
+            common_inputs["decoder_input_ids"] = {0: "batch_size", 1: "decoder_sequence_length"}
+            if self.use_past_in_inputs:
+                self.add_past_key_values(common_inputs, direction="inputs")
+
+        return common_inputs
+
+    @property
+    def outputs(self) -> dict[str, dict[int, str]]:
+        if self._behavior == ConfigBehavior.ENCODER:
+            return {"last_hidden_state": {0: "batch_size", 1: "encoder_sequence_length"}}
+        return super().outputs
+
+
 @register_tasks_manager_onnx("sd3-transformer-2d", *["semantic-segmentation"], library_name="diffusers")
 class SD3TransformerOnnxConfig(VisionOnnxConfig):
     DUMMY_INPUT_GENERATOR_CLASSES = (
